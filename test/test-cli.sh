@@ -6,8 +6,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PASS=0
 FAIL=0
 
-pass() { echo "  PASS: $1"; ((PASS++)); }
-fail() { echo "  FAIL: $1"; ((FAIL++)); }
+pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -41,7 +41,8 @@ echo ""
 echo "=== 2. CLI login/logout/status ==="
 
 FAKE_HOME="$(mktemp -d)"
-trap 'rm -rf "$FAKE_HOME"' EXIT
+SHIM_DIR=""
+trap 'rm -rf "$FAKE_HOME" "${SHIM_DIR:-}"' EXIT
 
 # login writes key with mode 600
 HOME="$FAKE_HOME" "$REPO_ROOT/bin/handsoff" login "test-key-abc123" > /dev/null
@@ -78,8 +79,10 @@ exit 7  # network error
 SH
 chmod +x "$SHIM_DIR/curl"
 
-STATUS_OUTPUT="$(HOME="$FAKE_HOME" PATH="$SHIM_DIR:$PATH" HANDSOFF_KEY="dummy" "$REPO_ROOT/bin/handsoff" status 2>&1)" || STATUS_EXIT=$?
-STATUS_EXIT="${STATUS_EXIT:-0}"
+set +e
+STATUS_OUTPUT="$(HOME="$FAKE_HOME" PATH="$SHIM_DIR:$PATH" HANDSOFF_KEY="dummy" "$REPO_ROOT/bin/handsoff" status 2>&1)"
+STATUS_EXIT=$?
+set -e
 
 if [[ "$STATUS_EXIT" -ne 0 ]]; then
   pass "status exits non-zero on network error"

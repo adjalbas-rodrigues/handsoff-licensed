@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "./hooks/run-hook.cmd session-start"
+      }
+    ],
+    "userPromptSubmit": [
+      {
+        "command": "./hooks/run-hook.cmd user-prompt-submit"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "./hooks/run-hook.cmd post-tool-use"
+      }
+    ]
+  }
+}

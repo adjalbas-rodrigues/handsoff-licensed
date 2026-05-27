@@ -1,0 +1,20 @@
+{
+  "name": "handsoff-licensed",
+  "description": "Licensed marketplace for the handsoff autonomous feature implementation plugin",
+  "owner": {
+    "name": "Adjalbas Rodrigues",
+    "email": "adjalbasjr@gmail.com"
+  },
+  "plugins": [
+    {
+      "name": "handsoff-licensed",
+      "description": "Autonomous feature implementation framework. 7-phase workflow with parallel worktree agents, Review Loop Until Clear, and Iron Laws discipline.",
+      "version": "1.2.0",
+      "source": "./",
+      "author": {
+        "name": "Adjalbas Rodrigues",
+        "email": "adjalbasjr@gmail.com"
+      }
+    }
+  ]
+}

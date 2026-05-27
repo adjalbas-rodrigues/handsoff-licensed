@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+API="${HANDSOFF_API:-https://REPLACE-backend-host/v1}"
+KEYFILE="$HOME/.handsoff/license"
+case "$1" in
+  login)  mkdir -p "$HOME/.handsoff"; printf '%s' "$2" > "$KEYFILE"; chmod 600 "$KEYFILE"; echo "license saved" ;;
+  logout) rm -f "$KEYFILE"; echo "logged out" ;;
+  status) key="${HANDSOFF_KEY:-$(cat "$KEYFILE" 2>/dev/null)}"; curl -fsS -H "Authorization: Bearer $key" "$API/license/status" || { echo "could not reach license server"; exit 1; } ;;
+  *)      echo "usage: handsoff {login <key>|logout|status}" ;;
+esac
