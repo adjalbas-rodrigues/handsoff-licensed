@@ -12,7 +12,7 @@ set -uo pipefail
 
 # License backend base URL (URL visibility is acceptable per design).
 # Base WITHOUT a /v1 suffix; this hook appends /v1/handsoff/load itself.
-HANDSOFF_API="${HANDSOFF_API:-https://api.handsoff.dev}"
+HANDSOFF_API="${HANDSOFF_API:-https://cov9bgznqb.execute-api.sa-east-1.amazonaws.com/prod}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"

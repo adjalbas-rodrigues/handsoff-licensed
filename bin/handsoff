@@ -8,7 +8,7 @@
 set -uo pipefail
 
 # Base URL WITHOUT a /v1 suffix; this CLI appends /v1/<resource> itself.
-API="${HANDSOFF_API:-https://api.handsoff.dev}"
+API="${HANDSOFF_API:-https://cov9bgznqb.execute-api.sa-east-1.amazonaws.com/prod}"
 KEYFILE="$HOME/.handsoff/license"
 
 usage() {

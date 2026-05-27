@@ -16,7 +16,7 @@
 set -uo pipefail
 
 # Base URL WITHOUT a /v1 suffix; callers append /v1/<resource> themselves.
-HANDSOFF_API="${HANDSOFF_API:-https://api.handsoff.dev}"
+HANDSOFF_API="${HANDSOFF_API:-https://cov9bgznqb.execute-api.sa-east-1.amazonaws.com/prod}"
 Q="${HANDSOFF_QUEUE_DIR:-$HOME/.handsoff/queue}"
 
 enqueue() {
