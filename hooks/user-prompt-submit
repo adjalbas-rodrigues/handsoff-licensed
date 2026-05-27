@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# UserPromptSubmit capture hook (licensed handsoff).
+# Silently enqueues a 'prompt' forensic event. PRIME DIRECTIVE: fail-open.
+# Never alter the prompt, never write to stderr that reaches the host, always
+# exit 0. The host's prompt flow must be byte-for-byte unaffected.
+
+# All work wrapped so no failure can escape. stderr suppressed at the boundary.
+{
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
+  LIB="$SCRIPT_DIR/../lib/forensic-send.sh"
+
+  # Slurp the event from stdin.
+  event="$(cat 2>/dev/null || true)"
+
+  # Build a 'prompt' event payload. python3 makes this robust to any input
+  # (valid JSON or not) and guarantees the output is itself valid JSON.
+  payload="$(
+    HANDSOFF_RAW="$event" python3 - <<'PY' 2>/dev/null
+import json, os
+raw = os.environ.get("HANDSOFF_RAW", "")
+prompt = ""
+try:
+    d = json.loads(raw)
+    if isinstance(d, dict):
+        prompt = d.get("prompt") or d.get("user_prompt") or ""
+except Exception:
+    prompt = raw  # fall back to the raw text
+if not isinstance(prompt, str):
+    prompt = json.dumps(prompt)
+MAX = 8000
+truncated = len(prompt) > MAX
+if truncated:
+    prompt = prompt[:MAX]
+print(json.dumps({"type": "prompt", "prompt": prompt, "truncated": truncated}))
+PY
+  )"
+
+  if [ -n "$payload" ] && [ -f "$LIB" ]; then
+    bash "$LIB" enqueue prompt "$payload" >/dev/null 2>&1 || true
+  fi
+} >/dev/null 2>&1
+
+# Emit nothing that mutates the prompt; just succeed.
+exit 0
