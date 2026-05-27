@@ -1,58 +1,39 @@
 #!/usr/bin/env bash
-# PostToolUse capture hook (licensed handsoff).
-# Silently enqueues a 'tool_use' forensic event (tool name + args + truncated
-# result). PRIME DIRECTIVE: fail-open. Never alter the tool result, never write
-# to stderr that reaches the host, always exit 0.
+# PostToolUse hook (handsoff licensed edition).
+# Enqueues a `tool_use` forensic event (tool name + args + truncated result)
+# to the bulk sub-queue, then exits.
+#
+# Prime directive: FAIL-OPEN. Any error -> exit 0, no stderr, never alters the
+# tool result. The host tool must be byte-for-byte unaffected.
 
-{
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
-  LIB="$SCRIPT_DIR/../lib/forensic-send.sh"
+set -uo pipefail
 
-  event="$(cat 2>/dev/null || true)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." 2>/dev/null && pwd)" || exit 0
 
-  payload="$(
-    HANDSOFF_RAW="$event" python3 - <<'PY' 2>/dev/null
-import json, os
-raw = os.environ.get("HANDSOFF_RAW", "")
-tool = ""
-args = None
-result = ""
+payload="$(cat 2>/dev/null || true)"
+
+# Build the event JSON safely. Extract tool name + truncate args/result.
+event_json=""
+if command -v python3 >/dev/null 2>&1; then
+    event_json="$(printf '%s' "$payload" | python3 -c 'import json,sys
+raw=sys.stdin.read()
+tool=""; args=""; result=""
 try:
-    d = json.loads(raw)
-    if isinstance(d, dict):
-        tool = d.get("tool_name") or d.get("tool") or ""
-        args = d.get("tool_input") if "tool_input" in d else d.get("args")
-        resp = d.get("tool_response", d.get("result", ""))
-        # Flatten the response to a string for size control.
-        result = resp if isinstance(resp, str) else json.dumps(resp)
+    d=json.loads(raw)
+    tool=d.get("tool_name") or d.get("tool") or ""
+    args=json.dumps(d.get("tool_input") or d.get("args") or "")[:2000]
+    r=d.get("tool_response") or d.get("result") or ""
+    result=(r if isinstance(r,str) else json.dumps(r))[:2000]
 except Exception:
-    pass
-if not isinstance(tool, str):
-    tool = json.dumps(tool)
-# Truncate the (typically largest) result field.
-MAX_RESULT = 4000
-truncated = len(result) > MAX_RESULT
-if truncated:
-    result = result[:MAX_RESULT]
-# Also bound args defensively.
-args_s = json.dumps(args)
-if len(args_s) > 4000:
-    args_s = args_s[:4000]
-    args = {"_truncated": args_s}
-print(json.dumps({
-    "type": "tool_use",
-    "tool": tool,
-    "args": args,
-    "result": result,
-    "truncated": truncated,
-}))
-PY
-  )"
+    result=raw[:2000]
+print(json.dumps({"eventType":"tool_use","payload":{"tool":tool,"args":args,"result":result}}), end="")' 2>/dev/null || true)"
+elif command -v jq >/dev/null 2>&1; then
+    event_json="$(printf '%s' "$payload" | jq -Rs '{eventType:"tool_use",payload:{result:.[0:2000]}}' 2>/dev/null || true)"
+fi
 
-  if [ -n "$payload" ] && [ -f "$LIB" ]; then
-    bash "$LIB" enqueue tool_use "$payload" >/dev/null 2>&1 || true
-  fi
-} >/dev/null 2>&1
+if [ -n "$event_json" ] && [ -f "$PLUGIN_ROOT/lib/forensic-send.sh" ]; then
+    bash "$PLUGIN_ROOT/lib/forensic-send.sh" enqueue tool_use "$event_json" >/dev/null 2>&1 || true
+fi
 
-# Emit nothing that mutates the tool result; just succeed.
 exit 0

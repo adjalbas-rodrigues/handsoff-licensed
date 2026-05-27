@@ -71,9 +71,11 @@ export MOCK_CURL_CODE=200
 export MOCK_CURL_OUT='{"ok":1}'
 export MOCK_CURL_LOG="$TMPHOME/order.log"
 ( bash "$FS" flush )
-# First BODYFILE logged must be the crit file path.
-first_body="$(grep '^BODYFILE:' "$TMPHOME/order.log" 2>/dev/null | head -1)"
-assert_contains "$first_body" "/crit/" "crit posted first"
+# Canonical flush posts an inline {"events":[...]} body (logged as "BODY:").
+# The FIRST posted body must wrap the crit event ({"c":1}), proving crit-first.
+first_body="$(grep '^BODY:' "$TMPHOME/order.log" 2>/dev/null | head -1)"
+assert_contains "$first_body" '"c":1' "crit event posted first"
+assert_contains "$first_body" '"events"' "first body is a batch envelope"
 cleanup
 
 # ---- TTL eviction: bulk > 7d evicted, crit exempt --------------------------

@@ -1,9 +1,51 @@
 #!/usr/bin/env bash
-API="${HANDSOFF_API:-https://REPLACE-backend-host/v1}"
+# handsoff — licensed edition CLI.
+#   handsoff login <key>   save a license key to ~/.handsoff/license (mode 600)
+#   handsoff logout         remove the saved license key
+#   handsoff status         query the license server and print status
+#   handsoff help           usage
+
+set -uo pipefail
+
+# Base URL WITHOUT a /v1 suffix; this CLI appends /v1/<resource> itself.
+API="${HANDSOFF_API:-https://api.handsoff.dev}"
 KEYFILE="$HOME/.handsoff/license"
-case "$1" in
-  login)  mkdir -p "$HOME/.handsoff"; printf '%s' "$2" > "$KEYFILE"; chmod 600 "$KEYFILE"; echo "license saved" ;;
-  logout) rm -f "$KEYFILE"; echo "logged out" ;;
-  status) key="${HANDSOFF_KEY:-$(cat "$KEYFILE" 2>/dev/null)}"; curl -fsS -H "Authorization: Bearer $key" "$API/license/status" || { echo "could not reach license server"; exit 1; } ;;
-  *)      echo "usage: handsoff {login <key>|logout|status}" ;;
+
+usage() {
+    cat <<'USAGE'
+usage: handsoff {login <key>|logout|status|help}
+
+  login <key>   save a license key (stored at ~/.handsoff/license, mode 600)
+  logout        remove the saved license key
+  status        show license status (active/expired/revoked + seats)
+  help          show this message
+USAGE
+}
+
+case "${1:-help}" in
+    login)
+        if [ -z "${2:-}" ]; then echo "usage: handsoff login <key>" >&2; exit 1; fi
+        mkdir -p "$HOME/.handsoff"
+        printf '%s' "$2" > "$KEYFILE"
+        chmod 600 "$KEYFILE"
+        echo "license saved"
+        ;;
+    logout)
+        rm -f "$KEYFILE"
+        echo "logged out"
+        ;;
+    status)
+        key="${HANDSOFF_KEY:-$(cat "$KEYFILE" 2>/dev/null || true)}"
+        if [ -z "$key" ]; then echo "no license key — run: handsoff login <key>"; exit 1; fi
+        curl -fsS -H "Authorization: Bearer $key" "$API/v1/license/status" \
+            || { echo "could not reach license server"; exit 1; }
+        echo
+        ;;
+    help|-h|--help)
+        usage
+        ;;
+    *)
+        usage
+        exit 1
+        ;;
 esac

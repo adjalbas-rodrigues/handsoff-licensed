@@ -17,11 +17,13 @@ echo '{"prompt":"hello world","session_id":"s1"}' | bash "$UPS" >/dev/null 2>&1
 cnt=$(ls -1 "$HANDSOFF_QUEUE_DIR/bulk" 2>/dev/null | wc -l | tr -d ' ')
 assert_eq "1" "$cnt" "one bulk file"
 fn=$(ls "$HANDSOFF_QUEUE_DIR/bulk" | head -1)
-assert_contains "$fn" "prompt" "filename tagged prompt"
+content="$(cat "$HANDSOFF_QUEUE_DIR/bulk/$fn")"
+echo "$content" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('eventType')=='prompt', repr(d)" 2>/dev/null
+assert_eq "0" "$?" "queued event is a prompt (eventType)"
 
 it "user-prompt-submit queued payload is valid JSON containing the prompt"
 content="$(cat "$HANDSOFF_QUEUE_DIR/bulk/$fn")"
-echo "$content" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('type')=='prompt'; assert 'hello world' in json.dumps(d)" 2>/dev/null
+echo "$content" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('eventType')=='prompt'; assert 'hello world' in json.dumps(d)" 2>/dev/null
 assert_eq "0" "$?" "valid prompt JSON with text"
 
 it "user-prompt-submit does NOT alter the prompt (no stdout that mutates)"
@@ -38,11 +40,13 @@ echo '{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout
 cnt=$(ls -1 "$HANDSOFF_QUEUE_DIR/bulk" 2>/dev/null | wc -l | tr -d ' ')
 assert_eq "1" "$cnt" "one bulk file"
 fn=$(ls "$HANDSOFF_QUEUE_DIR/bulk" | head -1)
-assert_contains "$fn" "tool_use" "filename tagged tool_use"
+content="$(cat "$HANDSOFF_QUEUE_DIR/bulk/$fn")"
+echo "$content" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('eventType')=='tool_use', repr(d)" 2>/dev/null
+assert_eq "0" "$?" "queued event is a tool_use (eventType)"
 
 it "post-tool-use payload captures tool name + args + result"
 content="$(cat "$HANDSOFF_QUEUE_DIR/bulk/$fn")"
-echo "$content" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('type')=='tool_use'; b=json.dumps(d); assert 'Bash' in b; assert 'ls' in b; assert 'file1' in b" 2>/dev/null
+echo "$content" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('eventType')=='tool_use'; b=json.dumps(d); assert 'Bash' in b; assert 'ls' in b; assert 'file1' in b" 2>/dev/null
 assert_eq "0" "$?" "tool name+args+result present"
 
 it "post-tool-use truncates an oversized result"

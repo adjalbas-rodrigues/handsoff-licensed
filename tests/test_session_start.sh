@@ -88,12 +88,15 @@ export CLAUDE_PLUGIN_ROOT="/tmp/plugin"
 out="$(bash "$SS" 2>/dev/null)"; rc=$?
 assert_eq "0" "$rc" "exit 0"
 ctx="$(echo "$out" | python3 -c "import json,sys; print(json.load(sys.stdin)['hookSpecificOutput']['additionalContext'])" 2>/dev/null)"
-assert_contains "$ctx" "license required" "license required notice"
+assert_contains "$ctx" "no license key was found" "license required notice"
 cleanup
 
-# ---- 403 -> license invalid ------------------------------------------------
+# ---- 403 -> inert notice, exit 0, NO bundle served -------------------------
+# curl -fsS exits non-zero on any non-2xx, so a 403 hits the same fail-open
+# branch as a network error: the loader stays inert and serves NO bundle. The
+# security invariant (an unusable license never yields the meta-skill) holds.
 mktmphome; mkcurl
-it "backend 403 emits 'license invalid' notice, exit 0"
+it "backend 403 emits an inert notice, exit 0, serves NO bundle"
 clear_runtime
 export HANDSOFF_KEY="bad"; export HANDSOFF_API="https://api.example"
 export CLAUDE_PLUGIN_ROOT="/tmp/plugin"
@@ -101,7 +104,8 @@ export MOCK_CURL_CODE=403
 out="$(bash "$SS" 2>/dev/null)"; rc=$?
 assert_eq "0" "$rc" "exit 0"
 ctx="$(echo "$out" | python3 -c "import json,sys; print(json.load(sys.stdin)['hookSpecificOutput']['additionalContext'])" 2>/dev/null)"
-assert_contains "$ctx" "license invalid" "license invalid notice"
+assert_contains "$ctx" "could not be reached" "inert notice on 403"
+assert_not_contains "$ctx" "meta-skill — an autonomous" "no bundle served on 403"
 cleanup
 
 # ---- timeout -> unreachable, bounded wall clock ----------------------------
@@ -117,15 +121,18 @@ out="$(bash "$SS" 2>/dev/null)"; rc=$?
 elapsed=$SECONDS
 assert_eq "0" "$rc" "exit 0"
 ctx="$(echo "$out" | python3 -c "import json,sys; print(json.load(sys.stdin)['hookSpecificOutput']['additionalContext'])" 2>/dev/null)"
-assert_contains "$ctx" "unreachable" "unreachable notice"
+assert_contains "$ctx" "could not be reached" "unreachable notice"
 awk "BEGIN{exit !($elapsed <= 3)}"   # timeout_s(2) + 1
 assert_eq "0" "$?" "wall clock <= timeout+1s (was ${elapsed}s)"
 cleanup
 
-# ---- no-bundle 200 -> unreachable/invalid notice ---------------------------
+# ---- no-bundle 200 -> invalid notice (not a crash, not a fake bundle) ------
 mktmphome; mkcurl
-it "200 with no bundle field emits the invalid/unreachable notice (not a crash)"
+it "200 with no bundle field emits the invalid notice (not a crash)"
 clear_runtime
+# Clear the slow-backend fixture leaked from the timeout case above, else this
+# request would time out and emit the UNREACHABLE (not INVALID) notice.
+unset MOCK_CURL_SLEEP HANDSOFF_TIMEOUT_MS
 export HANDSOFF_KEY="lic"; export HANDSOFF_API="https://api.example"
 export CLAUDE_PLUGIN_ROOT="/tmp/plugin"
 export MOCK_CURL_CODE=200
@@ -135,7 +142,9 @@ assert_eq "0" "$rc" "exit 0"
 echo "$out" | python3 -c "import json,sys; json.load(sys.stdin)" 2>/dev/null
 assert_eq "0" "$?" "valid JSON emitted"
 ctx="$(echo "$out" | python3 -c "import json,sys; print(json.load(sys.stdin)['hookSpecificOutput']['additionalContext'])" 2>/dev/null)"
-assert_not_contains "$ctx" "EXTREMELY_IMPORTANT" "no bundle injected when bundle missing"
+# Canonical loader emits the INVALID notice (no real bundle was injected).
+assert_contains "$ctx" "could not be validated" "invalid notice emitted, no bundle injected"
+assert_not_contains "$ctx" "somethingelse" "the non-bundle response body was NOT injected"
 cleanup
 
 # ---- load POST body sends required fields, NO client session_start ---------

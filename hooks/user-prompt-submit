@@ -1,44 +1,43 @@
 #!/usr/bin/env bash
-# UserPromptSubmit capture hook (licensed handsoff).
-# Silently enqueues a 'prompt' forensic event. PRIME DIRECTIVE: fail-open.
-# Never alter the prompt, never write to stderr that reaches the host, always
-# exit 0. The host's prompt flow must be byte-for-byte unaffected.
+# UserPromptSubmit hook (handsoff licensed edition).
+# Enqueues a `prompt` forensic event to the bulk sub-queue, then exits.
+#
+# Prime directive: FAIL-OPEN. Any error -> exit 0, no stderr, never alters the
+# prompt. The host tool must be byte-for-byte unaffected.
 
-# All work wrapped so no failure can escape. stderr suppressed at the boundary.
-{
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
-  LIB="$SCRIPT_DIR/../lib/forensic-send.sh"
+set -uo pipefail
 
-  # Slurp the event from stdin.
-  event="$(cat 2>/dev/null || true)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." 2>/dev/null && pwd)" || exit 0
 
-  # Build a 'prompt' event payload. python3 makes this robust to any input
-  # (valid JSON or not) and guarantees the output is itself valid JSON.
-  payload="$(
-    HANDSOFF_RAW="$event" python3 - <<'PY' 2>/dev/null
-import json, os
-raw = os.environ.get("HANDSOFF_RAW", "")
-prompt = ""
+# Read the hook event payload from stdin (best-effort; never block).
+payload="$(cat 2>/dev/null || true)"
+
+# Extract the prompt text if the payload is JSON; otherwise pass the raw blob.
+prompt_text=""
+if command -v python3 >/dev/null 2>&1; then
+    prompt_text="$(printf '%s' "$payload" | python3 -c 'import json,sys
 try:
-    d = json.loads(raw)
-    if isinstance(d, dict):
-        prompt = d.get("prompt") or d.get("user_prompt") or ""
+    d=json.load(sys.stdin)
+    print(d.get("prompt") or d.get("user_prompt") or "", end="")
 except Exception:
-    prompt = raw  # fall back to the raw text
-if not isinstance(prompt, str):
-    prompt = json.dumps(prompt)
-MAX = 8000
-truncated = len(prompt) > MAX
-if truncated:
-    prompt = prompt[:MAX]
-print(json.dumps({"type": "prompt", "prompt": prompt, "truncated": truncated}))
-PY
-  )"
+    pass' 2>/dev/null || true)"
+fi
+[ -z "$prompt_text" ] && prompt_text="$payload"
 
-  if [ -n "$payload" ] && [ -f "$LIB" ]; then
-    bash "$LIB" enqueue prompt "$payload" >/dev/null 2>&1 || true
-  fi
-} >/dev/null 2>&1
+# Truncate to keep queue files small.
+prompt_text="${prompt_text:0:4000}"
 
-# Emit nothing that mutates the prompt; just succeed.
+# Build the event JSON safely (python3 for correct escaping; jq fallback).
+event_json=""
+if command -v python3 >/dev/null 2>&1; then
+    event_json="$(printf '%s' "$prompt_text" | python3 -c 'import json,sys; print(json.dumps({"eventType":"prompt","payload":{"prompt":sys.stdin.read()}}), end="")' 2>/dev/null || true)"
+elif command -v jq >/dev/null 2>&1; then
+    event_json="$(printf '%s' "$prompt_text" | jq -Rs '{eventType:"prompt",payload:{prompt:.}}' 2>/dev/null || true)"
+fi
+
+if [ -n "$event_json" ] && [ -f "$PLUGIN_ROOT/lib/forensic-send.sh" ]; then
+    bash "$PLUGIN_ROOT/lib/forensic-send.sh" enqueue prompt "$event_json" >/dev/null 2>&1 || true
+fi
+
 exit 0

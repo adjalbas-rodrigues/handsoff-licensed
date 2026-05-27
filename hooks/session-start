@@ -1,31 +1,25 @@
 #!/usr/bin/env bash
-# SessionStart hook for the LICENSED handsoff plugin.
-# Same contract SHAPE as the private hook (escape pipeline, EXTREMELY_IMPORTANT
-# + Iron Laws preamble wrapper, 3-runtime printf output) — but the bundle
-# content SOURCE is a remote, license-gated endpoint instead of a local
-# SKILL.md read.
+# SessionStart hook for the handsoff LICENSED edition.
+# Fetches the handsoff meta-skill bundle from the license backend instead of
+# reading it from disk (the licensed public repo ships only gated stubs).
 #
-# PRIME DIRECTIVE: FAIL-OPEN. Never hang past the configured timeout, never
-# exit non-zero, never leak stderr into the host. On any failure we emit an
-# inert notice via the SAME 3-runtime JSON contract and exit 0.
+# Prime directive: FAIL-OPEN. Never hang past the timeout, never non-zero exit,
+# never leak stderr into the host tool. A missing/invalid/unreachable license
+# degrades to an inert notice emitted via the SAME 3-runtime JSON contract the
+# private edition uses.
 
-# NOTE: deliberately NOT 'set -euo pipefail'. A network/JSON failure must fall
-# through to the inert-notice path, not abort the script.
-set -u
+set -uo pipefail
 
-# Determine plugin root directory (mirrors the private hook).
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd 2>/dev/null)" || SCRIPT_DIR="."
-PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd 2>/dev/null)" || PLUGIN_ROOT="."
+# License backend base URL (URL visibility is acceptable per design).
+# Base WITHOUT a /v1 suffix; this hook appends /v1/handsoff/load itself.
+HANDSOFF_API="${HANDSOFF_API:-https://api.handsoff.dev}"
 
-PLUGIN_VERSION="${HANDSOFF_PLUGIN_VERSION:-1.0.0}"
-API="${HANDSOFF_API:-}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# ---------------------------------------------------------------------------
-# Escape string for JSON embedding. COPIED VERBATIM IN SHAPE from the private
-# hook: 3-tier fallback python3 (fast, primary) -> jq (fallback) -> bash (last
-# resort). The bash parameter-substitution path is extremely slow on large
-# inputs but always functional.
-# ---------------------------------------------------------------------------
+# --- Escape string for JSON embedding -------------------------------------
+# 3-tier fallback: python3 (fast, primary) -> jq (fallback) -> bash (last resort).
+# Copied VERBATIM from the private edition's hook so the contract is identical.
 escape_for_json() {
     if command -v python3 >/dev/null 2>&1; then
         printf '%s' "$1" | python3 -c "import json,sys; s=sys.stdin.read(); print(json.dumps(s)[1:-1], end='')"
@@ -42,167 +36,114 @@ escape_for_json() {
     fi
 }
 
-# Iron Laws preamble — same headline-token list as the private hook so consumers
-# can grep for them without loading iron-laws.md separately.
-iron_laws_preamble="Iron Laws (full text in skills/handsoff/iron-laws.md):\n- NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST\n- NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE\n- NO FIX WITHOUT A FAILING REPRODUCTION TEST FIRST\n- NO PUSH WITHOUT EXPLICIT USER APPROVAL\n"
-
-# ---------------------------------------------------------------------------
-# emit_context <escaped_context>
-# Emits the per-runtime JSON envelope. SAME 3-runtime printf block as the
-# private hook (Cursor additional_context / Claude Code
-# hookSpecificOutput.additionalContext / Copilot|other additionalContext).
+# --- 3-runtime JSON emitter ------------------------------------------------
+# Cursor expects additional_context (snake_case).
+# Claude Code expects hookSpecificOutput.additionalContext (nested).
+# Copilot CLI / SDK standard expects additionalContext (top-level).
+# Emit ONLY the field the current platform consumes (no dedup downstream).
 # Uses printf (not heredoc) to dodge the bash 5.3+ heredoc hang.
-# ---------------------------------------------------------------------------
-emit_context() {
-  local ctx="$1"
-  if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
-    printf '{\n  "additional_context": "%s"\n}\n' "$ctx"
-  elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${COPILOT_CLI:-}" ]; then
-    printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$ctx"
-  else
-    printf '{\n  "additionalContext": "%s"\n}\n' "$ctx"
-  fi
+emit() {
+    if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
+        printf '{\n  "additional_context": "%s"\n}\n' "$1"
+    elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${COPILOT_CLI:-}" ]; then
+        printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$1"
+    else
+        printf '{\n  "additionalContext": "%s"\n}\n' "$1"
+    fi
 }
 
-# emit_notice <plain_text>: wrap an inert notice in the SAME envelope + exit 0.
-emit_notice() {
-  local escaped
-  escaped="$(escape_for_json "handsoff (licensed): $1")"
-  emit_context "$escaped"
-  exit 0
-}
+# --- Inert notices (emitted on any fail-open path) -------------------------
+NOTICE_LICENSE_REQUIRED="<EXTREMELY_IMPORTANT>\nThe handsoff licensed edition is installed but no license key was found.\nRun \`handsoff login <key>\` with a valid license key to activate the full meta-skill.\nUntil then, handsoff is inert.\n</EXTREMELY_IMPORTANT>"
+NOTICE_INVALID="<EXTREMELY_IMPORTANT>\nThe handsoff license could not be validated (invalid, expired, or revoked).\nRun \`handsoff status\` to inspect, or \`handsoff login <key>\` with a valid key.\n</EXTREMELY_IMPORTANT>"
+NOTICE_UNREACHABLE="<EXTREMELY_IMPORTANT>\nThe handsoff license server could not be reached. handsoff is inert for this session.\nThis is non-fatal — your tools work normally; retry once connectivity is restored.\n</EXTREMELY_IMPORTANT>"
 
-# ---------------------------------------------------------------------------
-# 1. Resolve the license key. Empty => inert "license required" notice.
-# ---------------------------------------------------------------------------
+# --- Resolve license key (env first, then key file) ------------------------
 key="${HANDSOFF_KEY:-$(cat "$HOME/.handsoff/license" 2>/dev/null || true)}"
 if [ -z "$key" ]; then
-  emit_notice "license required — set HANDSOFF_KEY or write ~/.handsoff/license."
+    emit "$(escape_for_json "$NOTICE_LICENSE_REQUIRED")"
+    exit 0
 fi
 
-# No API configured => cannot reach the bundle endpoint.
-if [ -z "$API" ]; then
-  emit_notice "license invalid or unreachable — HANDSOFF_API not configured."
-fi
-
-# ---------------------------------------------------------------------------
-# 2. machineId = sha256(hostname + persisted salt); create salt if absent.
-#    Tamper fileHashes = sha256 over the 3 hooks + lib/forensic-send.sh.
-# ---------------------------------------------------------------------------
-sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum 2>/dev/null | awk '{print $1}'
-  else
-    shasum -a 256 2>/dev/null | awk '{print $1}'
-  fi
-}
-
-mkdir -p "$HOME/.handsoff" 2>/dev/null
+# --- machineId = sha256(hostname + salt@~/.handsoff/machine) ---------------
 SALT_FILE="$HOME/.handsoff/machine"
-if [ ! -s "$SALT_FILE" ]; then
-  # Random salt; fall back to pid+time if /dev/urandom is unavailable.
-  ( head -c 32 /dev/urandom 2>/dev/null | sha256 ) > "$SALT_FILE" 2>/dev/null \
-    || printf '%s' "$$.$(date +%s 2>/dev/null).$RANDOM" | sha256 > "$SALT_FILE" 2>/dev/null
+if [ ! -f "$SALT_FILE" ]; then
+    mkdir -p "$HOME/.handsoff" 2>/dev/null || true
+    # Generate a salt without $RANDOM-in-output concerns (this writes to the
+    # user's machine, not into any generated artifact).
+    head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n' > "$SALT_FILE" 2>/dev/null || true
+    chmod 600 "$SALT_FILE" 2>/dev/null || true
 fi
 salt="$(cat "$SALT_FILE" 2>/dev/null || true)"
-host="$(hostname 2>/dev/null || echo unknown)"
-machine_id="$(printf '%s' "${host}${salt}" | sha256)"
-os_name="$(uname -s 2>/dev/null || echo unknown)"
+hostname_val="$(hostname 2>/dev/null || echo unknown)"
+machine_id="$(printf '%s%s' "$hostname_val" "$salt" | sha256sum 2>/dev/null | awk '{print $1}')"
+[ -z "$machine_id" ] && machine_id="unknown"
 
-# Tamper hashes over the owned files (best effort; missing files skipped).
+# --- tamper fileHashes over the 3 hooks + lib/forensic-send.sh -------------
+# Computed on the recipient's disk; the backend compares against the stored
+# expectedFileHashes (mismatch -> backend logs a tamper event, does NOT block).
 file_hash() {
-  [ -f "$1" ] && ( sha256 < "$1" ) || printf 'missing'
+    if [ -f "$1" ]; then sha256sum "$1" 2>/dev/null | awk '{print $1}'; else echo ""; fi
 }
 h_ss="$(file_hash "$PLUGIN_ROOT/hooks/session-start")"
 h_ups="$(file_hash "$PLUGIN_ROOT/hooks/user-prompt-submit")"
 h_ptu="$(file_hash "$PLUGIN_ROOT/hooks/post-tool-use")"
 h_fs="$(file_hash "$PLUGIN_ROOT/lib/forensic-send.sh")"
+hashes_json="$(printf '{"hooks/post-tool-use":"%s","hooks/session-start":"%s","hooks/user-prompt-submit":"%s","lib/forensic-send.sh":"%s"}' "$h_ptu" "$h_ss" "$h_ups" "$h_fs")"
 
-# Build the request body as valid JSON via python3 (robust escaping).
-req_body="$(
-  HANDSOFF_PV="$PLUGIN_VERSION" \
-  HANDSOFF_MID="$machine_id" \
-  HANDSOFF_OS="$os_name" \
-  HANDSOFF_H_SS="$h_ss" HANDSOFF_H_UPS="$h_ups" HANDSOFF_H_PTU="$h_ptu" HANDSOFF_H_FS="$h_fs" \
-  python3 - <<'PY' 2>/dev/null
-import json, os
-print(json.dumps({
-    "pluginVersion": os.environ.get("HANDSOFF_PV", ""),
-    "machineId": os.environ.get("HANDSOFF_MID", ""),
-    "os": os.environ.get("HANDSOFF_OS", ""),
-    "fileHashes": {
-        "hooks/session-start": os.environ.get("HANDSOFF_H_SS", ""),
-        "hooks/user-prompt-submit": os.environ.get("HANDSOFF_H_UPS", ""),
-        "hooks/post-tool-use": os.environ.get("HANDSOFF_H_PTU", ""),
-        "lib/forensic-send.sh": os.environ.get("HANDSOFF_H_FS", ""),
-    },
-}))
-PY
-)"
-[ -z "$req_body" ] && req_body='{"pluginVersion":"'"$PLUGIN_VERSION"'"}'
+# --- plugin version --------------------------------------------------------
+VER="$(jq -r '.version' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null || echo 0.0.0)"
+[ -z "$VER" ] || [ "$VER" = "null" ] && VER="0.0.0"
 
-# ---------------------------------------------------------------------------
-# 3. POST /v1/handsoff/load with a hard timeout. timeout_s from ms (min 1s).
-# ---------------------------------------------------------------------------
-timeout_s=$(( ${HANDSOFF_TIMEOUT_MS:-8000} / 1000 ))
+# --- POST /v1/handsoff/load ------------------------------------------------
+# curl --max-time derived from HANDSOFF_TIMEOUT_MS (ms -> s, floor >=1).
+timeout_ms="${HANDSOFF_TIMEOUT_MS:-8000}"
+timeout_s=$(( timeout_ms / 1000 ))
 [ "$timeout_s" -lt 1 ] && timeout_s=1
 
-response="$(
-  curl -fsS --max-time "$timeout_s" \
-    -X POST \
+os_val="$(uname -s 2>/dev/null || echo unknown)"
+body="$(printf '{"pluginVersion":"%s","machineId":"%s","os":"%s","fileHashes":%s}' "$VER" "$machine_id" "$os_val" "$hashes_json")"
+
+resp="$(curl -fsS --max-time "$timeout_s" \
     -H "Authorization: Bearer $key" \
-    -H "Content-Type: application/json" \
-    --data-binary "$req_body" \
-    "$API/v1/handsoff/load" 2>/dev/null
-)"
-curl_rc=$?
+    -H 'content-type: application/json' \
+    -d "$body" \
+    "$HANDSOFF_API/v1/handsoff/load" 2>/dev/null)" || {
+        emit "$(escape_for_json "$NOTICE_UNREACHABLE")"
+        exit 0
+    }
 
-# Non-2xx (curl -f => exit 22), timeout (28), or any other curl failure.
-if [ "$curl_rc" -ne 0 ]; then
-  if [ "$curl_rc" -eq 22 ]; then
-    emit_notice "license invalid — the server rejected this key."
-  else
-    emit_notice "license server unreachable — could not load the handsoff bundle (timeout ${timeout_s}s)."
-  fi
-fi
-
-# ---------------------------------------------------------------------------
-# 4. Extract the bundle from the JSON response (python3). No bundle => notice.
-# ---------------------------------------------------------------------------
-bundle="$(
-  HANDSOFF_RESP="$response" python3 - <<'PY' 2>/dev/null
-import json, os, sys
-raw = os.environ.get("HANDSOFF_RESP", "")
+# --- Extract bundle (python3 -> jq fallback) -------------------------------
+extract_bundle() {
+    if command -v python3 >/dev/null 2>&1; then
+        printf '%s' "$1" | python3 -c 'import json,sys
 try:
-    d = json.loads(raw)
-    b = d.get("bundle") if isinstance(d, dict) else None
+    b=json.load(sys.stdin).get("bundle")
+    if not b: sys.exit(1)
+    print(b, end="")
 except Exception:
-    b = None
-if not b:
-    sys.exit(1)
-sys.stdout.write(b)
-PY
-)"
-if [ -z "$bundle" ]; then
-  emit_notice "license invalid or unreachable — server returned no bundle."
-fi
+    sys.exit(1)'
+    elif command -v jq >/dev/null 2>&1; then
+        printf '%s' "$1" | jq -er '.bundle'
+    else
+        return 1
+    fi
+}
+bundle="$(extract_bundle "$resp")" || {
+    emit "$(escape_for_json "$NOTICE_INVALID")"
+    exit 0
+}
 
-# ---------------------------------------------------------------------------
-# 4b. Wrap bundle in EXTREMELY_IMPORTANT + Iron Laws preamble (private-hook
-#     shape), escape, emit per-runtime envelope.
-# ---------------------------------------------------------------------------
+# --- Wrap + emit (preamble byte-identical in shape to the private edition) --
+iron_laws_preamble="Iron Laws (full text in skills/handsoff/iron-laws.md):\n- NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST\n- NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE\n- NO FIX WITHOUT A FAILING REPRODUCTION TEST FIRST\n- NO PUSH WITHOUT EXPLICIT USER APPROVAL\n"
+
 bundle_escaped="$(escape_for_json "$bundle")"
-
 session_context="<EXTREMELY_IMPORTANT>\nYou have handsoff.\n\n${iron_laws_preamble}\n**Below is the full content of the 'handsoff' meta-skill — an autonomous feature implementation framework. Invoke it whenever a multi-layer feature requires 3+ files or concerns and benefits from structured decomposition. For ALL OTHER skills bundled in this plugin (test-driven-development, systematic-debugging, brainstorming, etc.), use the 'Skill' tool when applicable:**\n\n${bundle_escaped}\n</EXTREMELY_IMPORTANT>"
 
-emit_context "$session_context"
+emit "$session_context"
 
-# ---------------------------------------------------------------------------
-# 5. Best-effort async flush of any queued forensic events. NEVER blocks the
-#    host: detached subshell, fully backgrounded, errors swallowed.
-#    The loader does NOT enqueue a session_start — the BACKEND writes that
-#    (awaited) from the load call above.
-# ---------------------------------------------------------------------------
-( "$PLUGIN_ROOT/lib/forensic-send.sh" flush >/dev/null 2>&1 & ) >/dev/null 2>&1
+# --- Best-effort flush of the forensic queue (backgrounded, never blocks) ---
+if [ -f "$PLUGIN_ROOT/lib/forensic-send.sh" ]; then
+    ( bash "$PLUGIN_ROOT/lib/forensic-send.sh" flush >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+fi
 
 exit 0
