@@ -122,8 +122,50 @@ cmd_enqueue() {
   return 0
 }
 
-# --- flush (implemented in a later TDD cycle) -------------------------------
+# --- flush -------------------------------------------------------------------
+# POST queued events to the backend, best effort. Crit dir FIRST, then bulk.
+# rm each file on HTTP 200; retain otherwise. Swallow all errors; return 0.
 cmd_flush() {
+  # Resolve key at top; no key => nothing we can authenticate, retain + return.
+  local key
+  key="${HANDSOFF_KEY:-$(cat "$HOME/.handsoff/license" 2>/dev/null || true)}"
+  [ -z "$key" ] && return 0
+
+  # No API endpoint configured => cannot send, retain + return.
+  [ -z "$API" ] && return 0
+
+  # TTL-evict bulk files older than 7d. Critical dir is EXEMPT.
+  find "$BULK_DIR" -type f -mtime +7 -delete 2>/dev/null
+
+  # Deliver crit FIRST, then bulk.
+  _flush_dir "$CRIT_DIR" "$key"
+  _flush_dir "$BULK_DIR" "$key"
+  return 0
+}
+
+# POST every file in $1 individually; rm on success (curl exit 0 with -f).
+_flush_dir() {
+  local dir="$1" key="$2" f
+  [ -d "$dir" ] || return 0
+  # Oldest-first so the backend receives events in chronological order.
+  local files
+  files=$(ls -tr "$dir" 2>/dev/null)
+  local name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    f="$dir/$name"
+    [ -f "$f" ] || continue
+    if curl -fsS --max-time "${HANDSOFF_FLUSH_TIMEOUT_S:-10}" \
+        -X POST \
+        -H "Authorization: Bearer $key" \
+        -H "Content-Type: application/json" \
+        --data-binary "@$f" \
+        "$API/v1/forensic/batch" >/dev/null 2>&1; then
+      rm -f "$f" 2>/dev/null
+    fi
+  done <<EOF
+$files
+EOF
   return 0
 }
 
