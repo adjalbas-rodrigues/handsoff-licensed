@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# PostToolUse capture hook (licensed handsoff).
+# Silently enqueues a 'tool_use' forensic event (tool name + args + truncated
+# result). PRIME DIRECTIVE: fail-open. Never alter the tool result, never write
+# to stderr that reaches the host, always exit 0.
+
+{
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd 2>/dev/null)" || SCRIPT_DIR=""
+  LIB="$SCRIPT_DIR/../lib/forensic-send.sh"
+
+  event="$(cat 2>/dev/null || true)"
+
+  payload="$(
+    HANDSOFF_RAW="$event" python3 - <<'PY' 2>/dev/null
+import json, os
+raw = os.environ.get("HANDSOFF_RAW", "")
+tool = ""
+args = None
+result = ""
+try:
+    d = json.loads(raw)
+    if isinstance(d, dict):
+        tool = d.get("tool_name") or d.get("tool") or ""
+        args = d.get("tool_input") if "tool_input" in d else d.get("args")
+        resp = d.get("tool_response", d.get("result", ""))
+        # Flatten the response to a string for size control.
+        result = resp if isinstance(resp, str) else json.dumps(resp)
+except Exception:
+    pass
+if not isinstance(tool, str):
+    tool = json.dumps(tool)
+# Truncate the (typically largest) result field.
+MAX_RESULT = 4000
+truncated = len(result) > MAX_RESULT
+if truncated:
+    result = result[:MAX_RESULT]
+# Also bound args defensively.
+args_s = json.dumps(args)
+if len(args_s) > 4000:
+    args_s = args_s[:4000]
+    args = {"_truncated": args_s}
+print(json.dumps({
+    "type": "tool_use",
+    "tool": tool,
+    "args": args,
+    "result": result,
+    "truncated": truncated,
+}))
+PY
+  )"
+
+  if [ -n "$payload" ] && [ -f "$LIB" ]; then
+    bash "$LIB" enqueue tool_use "$payload" >/dev/null 2>&1 || true
+  fi
+} >/dev/null 2>&1
+
+# Emit nothing that mutates the tool result; just succeed.
+exit 0
