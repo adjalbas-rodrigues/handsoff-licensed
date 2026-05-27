@@ -117,7 +117,9 @@ cmd_enqueue() {
 
   # Write the event. Filename: <ts>.<type>.json — ts first so `ls -t` ordering
   # and lexical ordering both age sensibly.
-  local fname="$dir/$(_uniq_ts).$type.json"
+  local ts fname
+  ts="$(_uniq_ts)"
+  fname="$dir/$ts.$type.json"
   printf '%s' "$json" > "$fname" 2>/dev/null || return 0
   return 0
 }
