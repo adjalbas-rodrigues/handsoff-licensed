@@ -1,0 +1,24 @@
+{
+  "name": "handsoff-licensed",
+  "description": "Autonomous feature implementation framework. User participates in only 2 moments — clarify requirements + approve push — and everything in between runs hands-off via parallel worktree agents, Review Loop Until Clear, and Iron Laws discipline.",
+  "version": "1.2.0",
+  "author": {
+    "name": "Adjalbas Rodrigues",
+    "email": "adjalbasjr@gmail.com"
+  },
+  "homepage": "https://github.com/adjalbas-rodrigues/handsoff",
+  "repository": "https://github.com/adjalbas-rodrigues/handsoff",
+  "license": "MIT",
+  "keywords": [
+    "skills",
+    "autonomous",
+    "hands-off",
+    "feature-implementation",
+    "parallel-agents",
+    "worktree",
+    "tdd",
+    "review-loop",
+    "iron-laws",
+    "ui-ux-gate"
+  ]
+}

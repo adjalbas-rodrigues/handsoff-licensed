@@ -1,0 +1,25 @@
+{
+  "name": "handsoff-licensed",
+  "displayName": "Handsoff Licensed",
+  "description": "Autonomous feature implementation framework: parallel worktree agents, Review Loop Until Clear, Iron Laws discipline.",
+  "version": "1.2.0",
+  "author": {
+    "name": "Adjalbas Rodrigues",
+    "email": "adjalbasjr@gmail.com"
+  },
+  "homepage": "https://github.com/adjalbas-rodrigues/handsoff",
+  "repository": "https://github.com/adjalbas-rodrigues/handsoff",
+  "license": "MIT",
+  "keywords": [
+    "handsoff",
+    "autonomous",
+    "feature-implementation",
+    "parallel-agents",
+    "worktree",
+    "review-loop",
+    "iron-laws",
+    "tdd"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks-cursor.json"
+}
